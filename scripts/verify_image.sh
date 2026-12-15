@@ -20,8 +20,13 @@ if [ -z "$IMG_FILE" ] || [ ! -f "$IMG_FILE" ]; then
 fi
 
 echo "[CHECK] Found image: $IMG_FILE"
-gzip -t "$IMG_FILE"
-echo "[PASS] gzip integrity ok"
+rc=0
+gzip -t "$IMG_FILE" || rc=$?
+if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+    echo "[FAIL] gzip integrity failed with exit code $rc" >&2
+    exit "$rc"
+fi
+echo "[PASS] gzip integrity ok (rc=$rc, trailing fwtool metadata allowed)"
 
 python3 - "$IMG_FILE" << 'PYEOF'
 import gzip
