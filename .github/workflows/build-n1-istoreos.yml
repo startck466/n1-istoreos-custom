@@ -1,0 +1,124 @@
+name: Build Phicomm N1 iStoreOS (Plan B)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "istoreos/istoreos 源码分支"
+        required: true
+        default: "istoreos-25.12"
+      enable_release:
+        description: "是否发布 GitHub Release"
+        required: true
+        default: "false"
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout n1-builder
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get clean
+          df -h
+
+      - name: Install OpenWrt 25.12 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gcc-multilib g++-multilib gettext git gperf haveged help2man intltool \
+            libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses5-dev libncursesw5-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool llvm lrzsz msmtp ninja-build p7zip p7zip-full \
+            patch pkgconf python3 python3-pyelftools python3-setuptools qemu-utils \
+            rsync scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip \
+            vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone istoreos source (${{ inputs.branch }})
+        run: |
+          git clone --depth 1 --branch "${{ inputs.branch }}" https://github.com/istoreos/istoreos.git openwrt
+
+      - name: Update and install feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply N1 Plan B config and custom overlay files
+        run: |
+          cp configs/phicomm-n1.config openwrt/.config
+          rm -rf openwrt/files
+          cp -a files openwrt/files
+          chmod +x openwrt/files/etc/uci-defaults/99-charon-n1
+          cd openwrt
+          make defconfig
+
+      - name: Assert critical kernel & package config flags
+        working-directory: openwrt
+        run: |
+          for flag in \
+            "CONFIG_TARGET_amlogic_meson_DEVICE_phicomm_n1=y" \
+            "CONFIG_PACKAGE_kmod-zram=y" \
+            "CONFIG_PACKAGE_kmod-lib-zstd=y" \
+            "CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y" \
+            "CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y" \
+            "CONFIG_PACKAGE_zram-swap=y" \
+            "CONFIG_PACKAGE_kmod-tcp-bbr=y" \
+            "CONFIG_PACKAGE_dockerd=y" \
+            "CONFIG_PACKAGE_fstrim=y" \
+            "CONFIG_PACKAGE_openssh-sftp-server=y"; do
+            grep -qx "$flag" .config || { echo "[FAIL] Missing required config flag: $flag" >&2; exit 1; }
+            echo "[OK] $flag"
+          done
+
+      - name: Download source packages
+        working-directory: openwrt
+        run: |
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \;
+
+      - name: Compile firmware
+        working-directory: openwrt
+        run: |
+          echo "Compiling with $(nproc) threads..."
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: Verify N1 sysupgrade image & generate checksums
+        run: |
+          chmod +x scripts/verify_image.sh
+          ./scripts/verify_image.sh openwrt/bin/targets/amlogic/meson
+
+      - name: Stage build artifacts
+        run: |
+          mkdir -p out
+          cp openwrt/bin/targets/amlogic/meson/*n1*sysupgrade.img.gz out/
+          cp openwrt/bin/targets/amlogic/meson/sha256sums.txt out/
+          cp openwrt/.config out/openwrt.config
+          find openwrt/build_dir/target-aarch64_cortex-a53_*/linux-amlogic_meson/linux-* -maxdepth 1 -name .config -exec cp {} out/kernel.config \; || true
+          ls -lh out/
+
+      - name: Upload GitHub Actions artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: n1-istoreos-plan-b-${{ github.run_number }}
+          path: out/*
+          retention-days: 30
+
+      - name: Create GitHub Release (optional)
+        if: inputs.enable_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: n1-plan-b-${{ github.run_number }}
+          name: N1 iStoreOS Plan B #${{ github.run_number }}
+          files: out/*

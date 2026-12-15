@@ -1,0 +1,21 @@
+#!/bin/sh
+# 首次启动幂等初始化：512 MiB zstd ZRAM、抑制 crond 刷屏、/overlay 延寿与恢复 n1-status
+
+uci -q set system.@system[0].zram_enabled='1'
+uci -q set system.@system[0].zram_size_mb='512'
+uci -q set system.@system[0].zram_comp_algo='zstd'
+uci -q set system.@system[0].cronloglevel='8'
+uci -q set system.@system[0].log_size='128'
+uci commit system
+
+if [ -f /etc/rc.local ] && ! grep -q 'remount,noatime,commit=60 /overlay' /etc/rc.local; then
+    awk '/^exit 0/{print "mount -o remount,noatime,commit=60 /overlay 2>/dev/null || true"} {print}' /etc/rc.local > /etc/rc.local.tmp
+    mv -f /etc/rc.local.tmp /etc/rc.local
+    chmod 755 /etc/rc.local
+fi
+
+if [ -x /mnt/data/n1-ops/n1_guard.sh ]; then
+    ln -sf /mnt/data/n1-ops/n1_guard.sh /usr/bin/n1-status
+fi
+
+exit 0
