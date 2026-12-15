@@ -81,6 +81,7 @@ jobs:
         run: |
           for flag in \
             "CONFIG_TARGET_amlogic_meson_DEVICE_phicomm_n1=y" \
+            "CONFIG_TARGET_ROOTFS_SQUASHFS=y" \
             "CONFIG_PACKAGE_kmod-zram=y" \
             "CONFIG_PACKAGE_kmod-lib-zstd=y" \
             "CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y" \
@@ -93,6 +94,11 @@ jobs:
             grep -qx "$flag" .config || { echo "[FAIL] Missing required config flag: $flag" >&2; exit 1; }
             echo "[OK] $flag"
           done
+          if grep -qx 'CONFIG_TARGET_ROOTFS_EXT4FS=y' .config; then
+            echo "[FAIL] CONFIG_TARGET_ROOTFS_EXT4FS must be disabled" >&2
+            exit 1
+          fi
+          echo "[OK] CONFIG_TARGET_ROOTFS_EXT4FS is disabled"
 
       - name: Download source packages
         working-directory: openwrt
