@@ -59,6 +59,16 @@ jobs:
         run: |
           grep -q 'CONFIG_TRANSPARENT_HUGEPAGE_NEVER' openwrt/target/linux/amlogic/meson/config-6.12 || \
             echo '# CONFIG_TRANSPARENT_HUGEPAGE_NEVER is not set' >> openwrt/target/linux/amlogic/meson/config-6.12
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("openwrt/include/kernel-defaults.mk")
+          txt = p.read_text()
+          old = "\t\tcp $(LINUX_DIR)/.config.set $(LINUX_DIR)/.config.prev; \\\n\t}"
+          new = "\t\tcp $(LINUX_DIR)/.config.set $(LINUX_DIR)/.config.prev; \\\n\t\t$(KERNEL_MAKE) olddefconfig; \\\n\t}"
+          assert old in txt, "kernel-defaults.mk target block not found"
+          p.write_text(txt.replace(old, new, 1))
+          PY
+          grep -n -C 2 'olddefconfig' openwrt/include/kernel-defaults.mk
           cp configs/phicomm-n1.config openwrt/.config
           rm -rf openwrt/files
           cp -a files openwrt/files
@@ -96,11 +106,15 @@ jobs:
           echo "Compiling tools & toolchain with $(nproc) threads..."
           make -j"$(nproc)" tools/compile || make -j1 V=s tools/compile
           make -j"$(nproc)" toolchain/compile || make -j1 V=s toolchain/compile
-          echo "Syncing kernel 6.12 Kconfig defaults (non-interactive)..."
-          set +o pipefail
-          yes "" | make target/linux/oldconfig CONFIG_TARGET=subtarget
-          set -o pipefail
-          echo "Compiling kernel & packages with $(nproc) threads..."
+          echo "Compiling kernel with $(nproc) threads..."
+          make -j"$(nproc)" target/linux/compile || make -j1 V=s target/linux/compile
+          KCFG="$(find build_dir/target-aarch64_cortex-a53_*/linux-amlogic_meson/linux-* -maxdepth 1 -name .config | head -n 1)"
+          echo "Verifying compiled kernel config: $KCFG"
+          test -n "$KCFG" && test -f "$KCFG"
+          grep -qx 'CONFIG_ZRAM_BACKEND_ZSTD=y' "$KCFG"
+          grep -qx 'CONFIG_ZRAM_DEF_COMP_ZSTD=y' "$KCFG"
+          grep -qE '^CONFIG_TCP_CONG_BBR=[ym]$' "$KCFG"
+          echo "Compiling remaining packages & firmware image with $(nproc) threads..."
           make -j"$(nproc)" || make -j1 V=s
 
       - name: Verify N1 sysupgrade image & generate checksums
