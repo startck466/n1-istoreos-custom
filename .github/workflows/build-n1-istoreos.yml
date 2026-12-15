@@ -57,6 +57,8 @@ jobs:
 
       - name: Apply N1 Plan B config and custom overlay files
         run: |
+          grep -q 'CONFIG_TRANSPARENT_HUGEPAGE_NEVER' openwrt/target/linux/amlogic/meson/config-6.12 || \
+            echo '# CONFIG_TRANSPARENT_HUGEPAGE_NEVER is not set' >> openwrt/target/linux/amlogic/meson/config-6.12
           cp configs/phicomm-n1.config openwrt/.config
           rm -rf openwrt/files
           cp -a files openwrt/files
@@ -91,7 +93,14 @@ jobs:
       - name: Compile firmware
         working-directory: openwrt
         run: |
-          echo "Compiling with $(nproc) threads..."
+          echo "Compiling tools & toolchain with $(nproc) threads..."
+          make -j"$(nproc)" tools/compile || make -j1 V=s tools/compile
+          make -j"$(nproc)" toolchain/compile || make -j1 V=s toolchain/compile
+          echo "Syncing kernel 6.12 Kconfig defaults (non-interactive)..."
+          set +o pipefail
+          yes "" | make target/linux/oldconfig CONFIG_TARGET=subtarget
+          set -o pipefail
+          echo "Compiling kernel & packages with $(nproc) threads..."
           make -j"$(nproc)" || make -j1 V=s
 
       - name: Verify N1 sysupgrade image & generate checksums
